@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tiger Racing 3D</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;font-family:Arial;background:#111;color:white}
+canvas{display:block}
+#garage,#gameover{
+position:fixed;inset:0;background:linear-gradient(#071b32,#111);
+display:flex;flex-direction:column;align-items:center;justify-content:center;
+text-align:center;padding:20px;z-index:5}
+h1{color:#ffcc00;text-shadow:0 0 15px orange}
+.carbox{font-size:75px;margin:15px}
+button{
+border:0;border-radius:12px;padding:14px 20px;
+font-size:18px;font-weight:bold;background:#ffcc00;color:#111;
+margin:7px;touch-action:none
+}
+#hud{position:fixed;top:12px;left:12px;right:12px;
+display:none;justify-content:space-between;font-weight:bold;
+font-size:17px;text-shadow:1px 2px 3px black;pointer-events:none}
+#controls{display:none;position:fixed;bottom:20px;left:0;right:0;
+justify-content:space-between;padding:0 18px;align-items:end}
+#controls button{width:65px;height:65px;border-radius:50%;font-size:25px}
+#nitro{background:#00cfff}
+#gameover{display:none}
+#hint{color:#ddd;font-size:14px}
+</style>
+</head>
+<body>
+
+<div id="garage">
+<h1>🐯 TIGER RACING 3D</h1>
+<h2>SELECT YOUR CAR</h2>
+<div class="carbox" id="caricon">🏎️</div>
+<h2 id="carname">RED SUPERCAR</h2>
+<div>
+<button id="prev">⬅</button>
+<button id="next">➡</button>
+</div>
+<button id="start">🏁 START RACE</button>
+<p id="hint">Choose your car and start racing!</p>
+</div>
+
+<div id="hud">
+<div>🏆 SCORE: <span id="score">0</span></div>
+<div>⚡ <span id="speed">0</span> KM/H</div>
+</div>
+
+<div id="controls">
+<div>
+<button id="left">⬅</button>
+<button id="right">➡</button>
+</div>
+<button id="nitro">⚡</button>
+</div>
+
+<div id="gameover">
+<h1>GAME OVER!</h1>
+<h2>🏆 SCORE: <span id="finalscore">0</span></h2>
+<button id="restart">🔄 PLAY AGAIN</button>
+<button id="home">🏠 GARAGE</button>
+</div>
+
+<script type="module">
+import * as THREE from
+'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x87ceeb);
+scene.fog=new THREE.Fog(0x87ceeb,35,150);
+
+const camera=new THREE.PerspectiveCamera(
+65,innerWidth/innerHeight,0.1,300);
+camera.position.set(0,7,12);
+
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(innerWidth,innerHeight);
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.shadowMap.enabled=true;
+document.body.appendChild(renderer.domElement);
+
+scene.add(new THREE.HemisphereLight(0xffffff,0x555555,2));
+
+const sun=new THREE.DirectionalLight(0xffffff,2);
+sun.position.set(-5,15,10);
+scene.add(sun);
+
+function box(w,h,d,color,x,y,z){
+const m=new THREE.Mesh(
+new THREE.BoxGeometry(w,h,d),
+new THREE.MeshStandardMaterial({color}));
+m.position.set(x,y,z);
+scene.add(m);
+return m;
+}
+
+// Ground
+box(200,0.2,250,0x328a35,0,-0.2,-80);
+
+// Road
+box(12,0.15,220,0x303030,0,0,-75);
+
+// Road borders
+for(let x of [-6,6]){
+box(.3,.2,220,0xffffff,x,.12,-75);
+}
+
+// Road lines
+let lines=[];
+for(let i=0;i<35;i++){
+for(let x of [-2,2]){
+lines.push(box(.12,.05,3,0xffffff,x,.12,-i*6));
+}
+}
+
+// Trees
+let trees=[];
+for(let i=0;i<35;i++){
+for(let side of [-1,1]){
+let z=-i*7;
+box(.5,2,.5,0x754321,side*9,1,z);
+let leaf=new THREE.Mesh(
+new THREE.ConeGeometry(1.5,3,8),
+new THREE.MeshStandardMaterial({color:0x087a24}));
+leaf.position.set(side*9,3,z);
+scene.add(leaf);
+trees.push({leaf,z,side});
+}
+}
+
+// Buildings
+for(let i=0;i<18;i++){
+for(let side of [-1,1]){
+let h=5+Math.random()*10;
+box(4,h,5,
+[0x999999,0x777788,0xc5a080][i%3],
+side*(13+Math.random()*3),h/2,-i*13);
+}
+}
+
+// Cars
+const colors=[0xff2222,0x1677ff,0xffcc00];
+const names=["RED SUPERCAR","BLUE SUPERCAR","GOLD SUPERCAR"];
+const icons=["🏎️","🚘","🏎️"];
+let selected=0;
+let car;
+let enemies=[];
+let running=false;
+let score=0;
+let speed=0.55;
+let nitro=false;
+let left=false,right=false;
+
+function makeCar(color){
+const g=new THREE.Group();
+function part(w,h,d,c,x,y,z){
+const m=new THREE.Mesh(
+new THREE.BoxGeometry(w,h,d),
+new THREE.MeshStandardMaterial({color:c,roughness:.35}));
+m.position.set(x,y,z);
+g.add(m);
+}
+part(1.8,.55,3,color,0,.7,0);
+part(1.3,.6,1.4,0x222233,0,1.2,-.2);
+part(1.9,.15,.5,0x111111,0,.55,-1.25);
+for(let x of [-.95,.95]){
+for(let z of [-.9,.9]){
+const w=new THREE.Mesh(
+new THREE.CylinderGeometry(.35,.35,.25,16),
+new THREE.MeshStandardMaterial({color:0x111111}));
+w.rotation.z=Math.PI/2;
+w.position.set(x,.4,z);
+g.add(w);
+}}
+return g;
+}
+
+function updateGarage(){
+document.getElementById("carname").textContent=names[selected];
+document.getElementById("caricon").textContent=icons[selected];
+}
+
+document.getElementById("prev").onclick=()=>{
+selected=(selected+2)%3;updateGarage();
+};
+document.getElementById("next").onclick=()=>{
+selected=(selected+1)%3;updateGarage();
+};
+
+function startGame(){
+scene.add(car=makeCar(colors[selected]));
+car.position.set(0,0,5);
+score=0;
+speed=.55;
+enemies.forEach(e=>scene.remove(e));
+enemies=[];
+running=true;
+document.getElementById("garage").style.display="none";
+document.getElementById("gameover").style.display="none";
+document.getElementById("hud").style.display="flex";
+document.getElementById("controls").style.display="flex";
+}
+
+document.getElementById("start").onclick=startGame;
+document.getElementById("restart").onclick=startGame;
+
+document.getElementById("home").onclick=()=>{
+document.getElementById("gameover").style.display="none";
+document.getElementById("garage").style.display="flex";
+};
+
+function control(id,fn){
+let b=document.getElementById(id);
+b.addEventListener("pointerdown",e=>{
+e.preventDefault();fn(true);
+});
+["pointerup","pointercancel","pointerleave"].forEach(ev=>{
+b.addEventListener(ev,()=>fn(false));
+});
+}
+control("left",v=>left=v);
+control("right",v=>right=v);
+control("nitro",v=>nitro=v);
+
+window.addEventListener("keydown",e=>{
+if(e.key==="ArrowLeft")left=true;
+if(e.key==="ArrowRight")right=true;
+if(e.key===" ")nitro=true;
+});
+window.addEventListener("keyup",e=>{
+if(e.key==="ArrowLeft")left=false;
+if(e.key==="ArrowRight")right=false;
+if(e.key===" ")nitro=false;
+});
+
+function createEnemy(){
+let e=makeCar([0x0066ff,0xffcc00,0xffffff,0x22aa44][
+Math.floor(Math.random()*4)]);
+e.position.set([-3,0,3][Math.floor(Math.random()*3)],0,-100);
+scene.add(e);
+enemies.push(e);
+}
+
+let spawn=0;
+
+function endGame(){
+running=false;
+document.getElementById("finalscore").textContent=score;
+document.getElementById("gameover").style.display="flex";
+document.getElementById("hud").style.display="none";
+document.getElementById("controls").style.display="none";
+}
+
+function animate(){
+requestAnimationFrame(animate);
+
+if(running){
+let actualSpeed=nitro?speed*2:speed;
+
+if(left)car.position.x-=.13;
+if(right)car.position.x+=.13;
+car.position.x=Math.max(-4,Math.min(4,car.position.x));
+
+lines.forEach(l=>{
+l.position.z+=actualSpeed;
+if(l.position.z>10)l.position.z-=210;
+});
+
+trees.forEach(t=>{
+t.leaf.position.z+=actualSpeed;
+if(t.leaf.position.z>12)t.leaf.position.z-=245;
+});
+
+spawn++;
+if(spawn>75){
+createEnemy();
+spawn=0;
+}
+
+for(let i=enemies.length-1;i>=0;i--){
+let e=enemies[i];
+e.position.z+=actualSpeed*1.5;
+
+if(Math.abs(e.position.x-car.position.x)<1.5 &&
+Math.abs(e.position.z-car.position.z)<2.3){
+endGame();
+break;
+}
+
+if(e.position.z>15){
+scene.remove(e);
+enemies.splice(i,1);
+score+=10;
+}
+}
+
+if(running){
+speed=Math.min(.55+score/1000,.9);
+document.getElementById("score").textContent=score;
+document.getElementById("speed").textContent=
+Math.floor((nitro?speed*2:speed)*250);
+}
+
+camera.position.x+=(car.position.x*.3-camera.position.x)*.05;
+camera.lookAt(car.position.x*.2,0,-8);
+}
+
+renderer.render(scene,camera);
+}
+
+window.addEventListener("resize",()=>{
+camera.aspect=innerWidth/innerHeight;
+camera.updateProjectionMatrix();
+renderer.setSize(innerWidth,innerHeight);
+});
+
+animate();
+</script>
+</body>
+</html>
+
+3. अब क्या करना है?
+
+1. ऊपर "index.html" लिखो।
+2. पूरा कोड पेस्ट करो।
+3. नीचे जाकर Commit changes दबाओ।
+4. फिर स्क्रीनशॉट भेजो।
+
+ध्यान दें: यह 3D गेम का शुरुआती खेलने योग्य वर्जन है। असली Lamborghini/Ferrari मॉडल और बेहतर ग्राफिक्स बाद में जोड़ सकते हैं। 🏁
